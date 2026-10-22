@@ -53,7 +53,11 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
 - **Dashboard** – annual premium written this month / YTD, commission received YTD, commission still in the
   pipeline, follow-ups due, a 12-month premium chart, pipeline by status, recent activity.
 - **Clients** – contact info, DOB/age, height, weight, tobacco, health & medication notes, lead source, status,
-  follow-up date. **Quote** jumps to the cheat sheet with the client's build pre-filled.
+  follow-up date. **Quote** jumps to the cheat sheet with the client's build pre-filled. **Import leads** takes a
+  lead vendor's CSV: name, phone, email, DOB and state fill the client fields, everything else (coverage wanted,
+  beneficiary, military info, best time to call, TrustedForm link) goes into notes, and leads whose phone or email is
+  already in the CRM are skipped, so importing the same file twice is safe. Give the batch a list name (e.g. "Aged vet
+  leads FL") to find it later with the search box.
 - **Policies** – carrier, product type (Term Life / IUL / Whole Life), face, premium and mode, status, commission
   rate and advance %. Annual premium, first-year commission and the advance you should receive are calculated.
 - **Money** – ledger of commission statements, chargebacks, renewals and bonuses; received by month and by carrier;

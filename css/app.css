@@ -146,7 +146,7 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .mini-list { list-style: none; margin: 0; padding: 0; }
 .mini-list li { padding: 8px 0; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .mini-list li:first-child { border-top: 0; }
-.notes-pre { white-space: pre-wrap; background: var(--surface-2); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+.notes-pre { white-space: pre-wrap; background: var(--surface-2); padding: 8px 10px; border-radius: 8px; font-size: 13px;  overflow-wrap: anywhere; }
 .activity { list-style: none; padding: 0; margin: 0; }
 .activity li { padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .activity li:first-child { border-top: 0; }
