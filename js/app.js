@@ -26,7 +26,7 @@
   // ---------- state ----------
   let db = defaults();
   let remote = false, me = null, saveTimer = null;   // remote = served by server/index.js with a login
-  let ui = { clientSel: null, product: null, cheatSearch: '', showAllCols: false, moneyYear: new Date().getFullYear(), bankFilter: 'deposits' };
+  let ui = { clientSel: null, product: null, cheatSearch: '', showAllCols: false, moneyYear: new Date().getFullYear(), bankFilter: 'deposits', resOpen: null };
 
   function defaults() {
     return {
@@ -85,7 +85,7 @@
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b) showTab(b.dataset.tab); });
 
   function render(name) {
-    ({ dashboard: renderDashboard, clients: renderClients, policies: renderPolicies, money: renderMoney, bank: renderBank, cheatsheet: renderCheat }[name] || (() => {}))();
+    ({ dashboard: renderDashboard, clients: renderClients, policies: renderPolicies, money: renderMoney, bank: renderBank, resources: renderResources, cheatsheet: renderCheat }[name] || (() => {}))();
   }
   function renderAll() { const active = $('.tab.active').dataset.tab; render(active); }
 
@@ -577,6 +577,32 @@
   }
   function highlight(abbr, key) { const tr = $(`.chart-card[data-abbr="${abbr}"] tr[data-h="${CSS.escape(key)}"]`); if (tr) tr.classList.add('hl'); }
 
+  // ---------- RESOURCES ----------
+  // Files live in resources/. Add an entry here to list a new one.
+  const RESOURCES = [
+    { file: 'resources/Mortgage_Protection_Setter_Script_Shilla.pdf', title: 'Mortgage Protection Setter Script', who: 'Shilla',
+      about: 'Opener and the why, quick facts, handoff to Kadyn, objections, voicemail and text, CRM note template.' },
+    { file: 'resources/Final_Expense_Life_Setter_Script_Shilla.pdf', title: 'Final Expense & Life Setter Script', who: 'Shilla',
+      about: 'Opener and the goal, quick facts, handoff to Kadyn, objections, voicemail and text, CRM note template.' },
+    { file: 'resources/Veteran_Life_Setter_Script_Shilla.pdf', title: 'Veteran Life Setter Script', who: 'Shilla',
+      about: 'Opener and the why, quick facts, handoff to Kadyn, objections, voicemail and text, CRM note template.' },
+  ];
+  function renderResources() {
+    $('#resource-list').innerHTML = RESOURCES.map((r, i) => `<div class="card resource">
+      <div class="card-head">
+        <div><h2>${esc(r.title)}</h2><div class="muted">For ${esc(r.who)} · PDF</div></div>
+        <div class="view-actions">
+          <button class="btn" data-res-view="${i}">${ui.resOpen === i ? 'Hide' : 'View'}</button>
+          <a class="btn" href="${esc(r.file)}" target="_blank" rel="noopener">Open in new tab</a>
+          <a class="btn btn-primary" href="${esc(r.file)}" download>Download</a>
+        </div>
+      </div>
+      <p class="muted">${esc(r.about)}</p>
+      ${ui.resOpen === i ? `<iframe class="resource-frame" src="${esc(r.file)}" title="${esc(r.title)}"></iframe>` : ''}
+    </div>`).join('');
+    $$('[data-res-view]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.resView); ui.resOpen = ui.resOpen === i ? null : i; renderResources(); }));
+  }
+
   // ---------- boot ----------
   (async function boot() {
     try {
@@ -588,7 +614,7 @@
     $('#tab-bank').hidden = !remote; $('#btn-logout').hidden = !remote;
     applyTheme();
     const start = (location.hash || '#dashboard').slice(1);
-    showTab(['dashboard', 'clients', 'policies', 'money', 'bank', 'cheatsheet'].includes(start) ? start : 'dashboard');
+    showTab(['dashboard', 'clients', 'policies', 'money', 'bank', 'resources', 'cheatsheet'].includes(start) ? start : 'dashboard');
   })();
   $('#btn-logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/login'; });
 

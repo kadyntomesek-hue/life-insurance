@@ -59,6 +59,9 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
 - **Money** – ledger of commission statements, chargebacks, renewals and bonuses; received by month and by carrier;
   an **Owed to me** list of issued/paid policies whose advance hasn't been fully logged.
 - **Bank** – see above (portal only).
+- **Resources** – Shilla's setter scripts (Mortgage Protection, Final Expense & Life, Veteran Life). **View** shows
+  the PDF right on the page, **Download** saves a copy. To add another file, drop it in `resources/` and add a line to
+  `RESOURCES` in `js/app.js`.
 - **Quote Cheat Sheet** – click **Term Life**, **IUL** or **Whole Life** for that product's carrier cards, the full
   A–Z condition grid color-coded like the PDF guides, keyword search, a height/weight build checker across every
   carrier chart, the build charts, and product notes.
@@ -66,6 +69,7 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
 ## Files
 
 - `index.html`, `login.html`, `css/app.css`, `js/app.js` – the app.
+- `resources/` – PDFs listed on the Resources tab (served only after login).
 - `js/guides-data.js` – underwriting grids, build charts and notes extracted from the two PDFs.
 - `server.py` – the portal server (login, data files, bank matching, Plaid). `start.bat` / `start.sh` launch it.
 - `tools/parse_guides.py` – rebuilds `guides-data.js` from new guide PDFs (needs poppler's `pdftotext`/`pdftoppm`).

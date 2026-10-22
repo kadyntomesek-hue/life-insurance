@@ -19,6 +19,7 @@
     <button class="tab" data-tab="policies">Policies</button>
     <button class="tab" data-tab="money">Money</button>
     <button class="tab" data-tab="bank" id="tab-bank" hidden>Bank</button>
+    <button class="tab" data-tab="resources">Resources</button>
     <button class="tab tab-accent" data-tab="cheatsheet">Quote Cheat Sheet</button>
   </nav>
   <div class="topbar-actions">
@@ -155,6 +156,15 @@
       <p class="muted">Each rule is a pattern (regular expression, case-insensitive) tested against the bank description. First match wins. Edit and save to re-match everything that you haven't set by hand.</p>
       <div id="bank-rules"></div>
     </details>
+  </section>
+
+  <!-- RESOURCES -->
+  <section class="view" id="view-resources">
+    <div class="view-head">
+      <h1>Resources</h1>
+      <span class="muted">Scripts and guides for the team. View them here or download a copy.</span>
+    </div>
+    <div id="resource-list"></div>
   </section>
 
   <!-- CHEAT SHEET -->
