@@ -18,6 +18,7 @@
     <button class="tab" data-tab="clients">Clients</button>
     <button class="tab" data-tab="policies">Policies</button>
     <button class="tab" data-tab="money">Money</button>
+    <button class="tab" data-tab="overrides">Overrides</button>
     <button class="tab" data-tab="bank" id="tab-bank" hidden>Bank</button>
     <button class="tab tab-accent" data-tab="cheatsheet">Quote Cheat Sheet</button>
   </nav>
@@ -123,6 +124,26 @@
       <div class="card-head"><h2>Payment ledger</h2></div>
       <div id="payment-table-wrap"></div>
     </div>
+  </section>
+
+  <!-- OVERRIDES -->
+  <section class="view" id="view-overrides">
+    <div class="view-head">
+      <h1>Overrides</h1>
+      <div class="view-actions">
+        <select id="ov-filter">
+          <option value="open">Open (pending, due, late)</option>
+          <option value="late">Late only</option>
+          <option value="paid">Paid</option>
+          <option value="all">All downline policies</option>
+        </select>
+        <button class="btn btn-primary" data-action="new-agent">+ Agent</button>
+        <button class="btn" data-action="new-policy">+ Policy</button>
+      </div>
+    </div>
+    <div class="tiles tiles-4" id="ov-tiles"></div>
+    <div class="card table-card"><div class="card-head"><h2>Downline agents</h2><span class="muted">Click an agent to edit. Override % is what you earn on their annual premium.</span></div><div id="ov-agents"></div></div>
+    <div class="card table-card"><div class="card-head"><h2>Override tracker</h2><span class="muted">Once an agent is paid, you should be paid at the same time. LATE = grace period passed and your override isn't logged.</span></div><div id="ov-table"></div></div>
   </section>
 
   <!-- BANK -->

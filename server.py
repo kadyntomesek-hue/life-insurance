@@ -97,7 +97,7 @@ SECRET = get_or_create_secret()
 
 
 def default_crm():
-    return {'clients': [], 'policies': [], 'payments': [], 'activity': [],
+    return {'clients': [], 'policies': [], 'payments': [], 'activity': [], 'agents': [],
             'settings': {'agentName': '', 'rates': {'Term Life': 80, 'IUL': 90, 'Whole Life': 100}, 'advance': 75, 'theme': 'auto'}}
 
 
@@ -520,6 +520,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(d.get('settings'), dict):
                 raise ApiError(400, 'settings missing')
             clean = {k: d[k] for k in ('clients', 'policies', 'payments', 'settings')}
+            clean['agents'] = d['agents'] if isinstance(d.get('agents'), list) else []
             clean['activity'] = d['activity'][:300]
             clean['savedAt'] = now_iso()
             write('crm', clean)
@@ -573,12 +574,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/bank/ledger' and method == 'POST':
             body = self._body()
             ids = set(body.get('ids') or [])
+            types = body.get('types') if isinstance(body.get('types'), dict) else {}
             b, c, added = bank_db(), crm(), 0
             for t in b['transactions']:
                 if t['id'] not in ids or t.get('paymentId') or t.get('ignored'):
                     continue
                 p = {'id': uid(), 'date': t['date'], 'amount': t['amount'],
-                     'type': 'Chargeback' if t['amount'] < 0 else (body.get('type') or 'Commission advance'),
+                     'type': 'Chargeback' if t['amount'] < 0 else (types.get(t['id']) or body.get('type') or 'Commission advance'),
                      'carrier': t.get('carrier') or 'Other', 'policyId': '', 'note': 'Bank: ' + t['description'], 'bankTxId': t['id']}
                 c['payments'].append(p)
                 t['paymentId'] = p['id']

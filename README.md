@@ -58,6 +58,11 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
   rate and advance %. Annual premium, first-year commission and the advance you should receive are calculated.
 - **Money** – ledger of commission statements, chargebacks, renewals and bonuses; received by month and by carrier;
   an **Owed to me** list of issued/paid policies whose advance hasn't been fully logged.
+- **Overrides** – your downline. Add each agent with the override % you earn on their annual premium, then set
+  "Written by" on their policies. The tracker shows expected, received and outstanding override per policy and per
+  agent. When you mark the agent paid (or the policy Paid), the clock starts: if your override isn't logged within
+  the grace period (Settings, default 7 days) the policy is flagged **LATE** and the Dashboard tile turns red.
+  "Log override" pre-fills the payment; bank deposits can be tagged as overrides on the Bank tab.
 - **Bank** – see above (portal only).
 - **Quote Cheat Sheet** – click **Term Life**, **IUL** or **Whole Life** for that product's carrier cards, the full
   A–Z condition grid color-coded like the PDF guides, keyword search, a height/weight build checker across every

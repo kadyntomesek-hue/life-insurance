@@ -7,7 +7,8 @@
   const CLIENT_STATUSES = ['Lead', 'Quoted', 'Applied', 'Client', 'Lost'];
   const POLICY_STATUSES = ['Submitted', 'Pending', 'Approved', 'Issued', 'Paid', 'Declined', 'Lapsed', 'Chargeback'];
   const PRODUCT_TYPES = ['Term Life', 'IUL', 'Whole Life'];
-  const PAYMENT_TYPES = ['Commission advance', 'As-earned commission', 'Renewal', 'Bonus', 'Chargeback', 'Other'];
+  const PAYMENT_TYPES = ['Commission advance', 'As-earned commission', 'Override', 'Renewal', 'Bonus', 'Chargeback', 'Other'];
+  const AGENT_STATUSES = ['Active', 'Onboarding', 'Inactive'];
   const LEAD_SOURCES = ['Referral', 'Purchased lead', 'Facebook', 'Door knock', 'Mailer', 'Cold call', 'Walk-in', 'Other'];
   const US_STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' ');
   const CARRIERS = ['Americo', 'Mutual of Omaha', 'Transamerica', 'Fidelity Life', 'Corebridge / AGL', 'Aetna / Accendo', 'Foresters', 'Prosperity', 'American-Amicable', 'Ethos', 'National Life Group', 'Other'];
@@ -26,12 +27,12 @@
   // ---------- state ----------
   let db = defaults();
   let remote = false, me = null, saveTimer = null;   // remote = served by server/index.js with a login
-  let ui = { clientSel: null, product: null, cheatSearch: '', showAllCols: false, moneyYear: new Date().getFullYear(), bankFilter: 'deposits' };
+  let ui = { clientSel: null, product: null, cheatSearch: '', showAllCols: false, moneyYear: new Date().getFullYear(), bankFilter: 'deposits', ovFilter: 'open' };
 
   function defaults() {
     return {
-      clients: [], policies: [], payments: [], activity: [],
-      settings: { agentName: '', rates: { 'Term Life': 80, 'IUL': 90, 'Whole Life': 100 }, advance: 75, theme: 'auto' }
+      clients: [], policies: [], payments: [], activity: [], agents: [],
+      settings: { agentName: '', rates: { 'Term Life': 80, 'IUL': 90, 'Whole Life': 100 }, advance: 75, overrideGraceDays: 7, theme: 'auto' }
     };
   }
   function merge(d) { return Object.assign(defaults(), d, { settings: Object.assign(defaults().settings, (d && d.settings) || {}) }); }
@@ -72,7 +73,27 @@
   function annualPremium(p) { const m = { Monthly: 12, Quarterly: 4, 'Semi-annual': 2, Annual: 1 }[p.mode || 'Monthly'] || 12; return (Number(p.premium) || 0) * m; }
   function expectedTotal(p) { return annualPremium(p) * (Number(p.commRate) || 0) / 100; }
   function expectedAdvance(p) { return expectedTotal(p) * (Number(p.advance) || 0) / 100; }
-  function receivedFor(policyId) { return db.payments.filter(x => x.policyId === policyId).reduce((s, x) => s + Number(x.amount || 0), 0); }
+  function receivedFor(policyId) { return db.payments.filter(x => x.policyId === policyId && x.type !== 'Override').reduce((s, x) => s + Number(x.amount || 0), 0); }
+  // ---- overrides (downline agents) ----
+  function agentById(id) { return (db.agents || []).find(a => a.id === id); }
+  function agentName(a) { return a ? a.name : 'Me'; }
+  function overridePct(p) { const a = agentById(p.agentId); return a ? Number(a.overridePct) || 0 : 0; }
+  function expectedOverride(p) { return annualPremium(p) * overridePct(p) / 100; }
+  function expectedOverrideAdvance(p) { return expectedOverride(p) * (Number(p.advance) || 0) / 100; }
+  function overrideReceived(policyId) { return db.payments.filter(x => x.policyId === policyId && x.type === 'Override').reduce((s, x) => s + Number(x.amount || 0), 0); }
+  function addDays(s, n) { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+  // Paid: override fully received. Late: agent was paid, grace period passed, override short. Due: agent paid, inside grace. Pending: issued/submitted, agent not paid yet. '' = not a downline policy or dead.
+  function overrideStatus(p) {
+    if (!p.agentId) return '';
+    if (['Declined', 'Lapsed', 'Chargeback'].includes(p.status)) return '';
+    const due = expectedOverrideAdvance(p), got = overrideReceived(p.id);
+    if (due > 0 && got >= due - 0.5) return 'Paid';
+    if (p.agentPaidDate) return today() > addDays(p.agentPaidDate, Number(db.settings.overrideGraceDays) || 0) ? 'Late' : 'Due';
+    return 'Pending';
+  }
+  // What a policy should pay me (own commission advance, or override on a downline policy) and what I've logged for it.
+  function dueFor(p) { return p.agentId ? expectedOverrideAdvance(p) : expectedAdvance(p); }
+  function gotFor(p) { return p.agentId ? overrideReceived(p.id) : receivedFor(p.id); }
   function monthKey(s) { return (s || '').slice(0, 7); }
 
   // ---------- navigation ----------
@@ -85,7 +106,7 @@
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b) showTab(b.dataset.tab); });
 
   function render(name) {
-    ({ dashboard: renderDashboard, clients: renderClients, policies: renderPolicies, money: renderMoney, bank: renderBank, cheatsheet: renderCheat }[name] || (() => {}))();
+    ({ dashboard: renderDashboard, clients: renderClients, policies: renderPolicies, money: renderMoney, overrides: renderOverrides, bank: renderBank, cheatsheet: renderCheat }[name] || (() => {}))();
   }
   function renderAll() { const active = $('.tab.active').dataset.tab; render(active); }
 
@@ -171,6 +192,8 @@
         <div class="field"><label>Advance (% paid up front)</label><input name="advance" value="${esc(adv)}" type="number" min="0" max="100" step="1"></div>
         <div class="field"><label>Submitted</label><input name="submittedDate" value="${esc(p.submittedDate || today())}" type="date"></div>
         <div class="field"><label>Issued / effective</label><input name="issuedDate" value="${esc(p.issuedDate)}" type="date"></div>
+        <div class="field"><label>Written by</label><select name="agentId"><option value="">Me</option>${(db.agents || []).map(a => `<option value="${a.id}" ${a.id === p.agentId ? 'selected' : ''}>${esc(a.name)} (${esc(a.overridePct)}% override)</option>`).join('')}</select></div>
+        <div class="field"><label>Agent paid on <span class="muted">(downline only, starts the override clock)</span></label><input name="agentPaidDate" value="${esc(p.agentPaidDate)}" type="date"></div>
         <div class="full calc-box" id="policy-calc"></div>
         <div class="field full"><label>Notes</label><textarea name="notes">${esc(p.notes)}</textarea></div>
         <div class="form-actions full">
@@ -187,10 +210,17 @@
       const calc = () => {
         const d = Object.fromEntries(new FormData(form).entries());
         const ap = annualPremium(d), tot = expectedTotal(d), adv = expectedAdvance(d);
-        $('#policy-calc').innerHTML = `<div>Annual premium<b>${money2(ap)}</b></div><div>Total commission (first year)<b>${money2(tot)}</b></div><div>Advance you should see<b>${money2(adv)}</b></div>`;
+        if (d.agentId) {
+          const a = agentById(d.agentId), ov = ap * (Number(a && a.overridePct) || 0) / 100;
+          $('#policy-calc').innerHTML = `<div>Annual premium<b>${money2(ap)}</b></div><div>${esc(agentName(a))}'s commission<b>${money2(tot)}</b></div><div>Your override advance (${esc(a ? a.overridePct : 0)}%)<b>${money2(ov * (Number(d.advance) || 0) / 100)}</b><span class="muted">${money2(ov)} total first year</span></div>`;
+        } else {
+          $('#policy-calc').innerHTML = `<div>Annual premium<b>${money2(ap)}</b></div><div>Total commission (first year)<b>${money2(tot)}</b></div><div>Advance you should see<b>${money2(adv)}</b></div>`;
+        }
       };
       form.addEventListener('input', calc); calc();
       form.productType.addEventListener('change', () => { if (!id) { form.commRate.value = db.settings.rates[form.productType.value] || 0; calc(); } });
+      form.agentId.addEventListener('change', () => { const a = agentById(form.agentId.value); if (a && a.level) form.commRate.value = a.level; else if (!a && !id) form.commRate.value = db.settings.rates[form.productType.value] || 0; calc(); });
+      form.status.addEventListener('change', () => { if (form.agentId.value && form.status.value === 'Paid' && !form.agentPaidDate.value) form.agentPaidDate.value = today(); });
       form.addEventListener('submit', e => {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(form).entries());
@@ -203,6 +233,8 @@
           if (cl && (cl.status === 'Lead' || cl.status === 'Quoted')) cl.status = 'Applied';
         }
         if (cl && ['Issued', 'Paid'].includes(data.status) && cl.status !== 'Client') cl.status = 'Client';
+        const saved = id ? p : db.policies[db.policies.length - 1];
+        if (saved.agentId && saved.status === 'Paid' && !saved.agentPaidDate) saved.agentPaidDate = today();
         save(); closeModal(); renderAll(); toast('Policy saved');
       });
       $('[data-cancel]', body).addEventListener('click', closeModal);
@@ -219,7 +251,7 @@
   // ---------- payment form ----------
   function paymentForm(x) {
     x = x || {};
-    const polOpts = db.policies.slice().sort((a, b) => (b.submittedDate || '').localeCompare(a.submittedDate || '')).map(p => `<option value="${p.id}" ${p.id === x.policyId ? 'selected' : ''}>${esc(clientName(clientById(p.clientId)))} — ${esc(p.carrier)} ${esc(p.product || '')} (${money(annualPremium(p))} AP)</option>`).join('');
+    const polOpts = db.policies.slice().sort((a, b) => (b.submittedDate || '').localeCompare(a.submittedDate || '')).map(p => `<option value="${p.id}" ${p.id === x.policyId ? 'selected' : ''}>${esc(clientName(clientById(p.clientId)))} — ${esc(p.carrier)} ${esc(p.product || '')} (${money(annualPremium(p))} AP)${p.agentId ? ' · ' + esc(agentName(agentById(p.agentId))) : ''}</option>`).join('');
     return `
       <form id="payment-form" class="form-grid">
         <div class="field"><label>Date</label><input name="date" type="date" value="${esc(x.date || today())}" required></div>
@@ -235,17 +267,18 @@
       </form>`;
   }
   function openPaymentForm(id, presetPolicy) {
-    const x = id ? db.payments.find(p => p.id === id) : (presetPolicy ? { policyId: presetPolicy.id, carrier: presetPolicy.carrier, amount: expectedAdvance(presetPolicy).toFixed(2) } : null);
+    const x = id ? db.payments.find(p => p.id === id) : (presetPolicy ? { policyId: presetPolicy.id, carrier: presetPolicy.carrier, amount: dueFor(presetPolicy).toFixed(2), type: presetPolicy.agentId ? 'Override' : 'Commission advance' } : null);
     openModal(id ? 'Edit payment' : 'Log a payment', paymentForm(x), body => {
       const form = $('#payment-form');
-      form.policyId.addEventListener('change', () => { const p = policyById(form.policyId.value); if (p) { form.carrier.value = p.carrier; if (!form.amount.value) form.amount.value = expectedAdvance(p).toFixed(2); } });
+      form.policyId.addEventListener('change', () => { const p = policyById(form.policyId.value); if (p) { form.carrier.value = p.carrier; if (p.agentId) form.type.value = 'Override'; if (!form.amount.value) form.amount.value = dueFor(p).toFixed(2); } });
       form.type.addEventListener('change', () => { const v = Number(form.amount.value); if (form.type.value === 'Chargeback' && v > 0) form.amount.value = -v; });
       form.addEventListener('submit', e => {
         e.preventDefault();
         const data = Object.fromEntries(new FormData(form).entries()); data.amount = Number(data.amount) || 0;
         if (id) Object.assign(x, data); else db.payments.push(Object.assign({ id: uid() }, data));
         const p = policyById(data.policyId);
-        if (p && data.amount > 0 && ['Submitted', 'Pending', 'Approved', 'Issued'].includes(p.status)) p.status = 'Paid';
+        if (p && data.amount > 0 && data.type !== 'Override' && ['Submitted', 'Pending', 'Approved', 'Issued'].includes(p.status)) p.status = 'Paid';
+        if (p && data.type === 'Override' && p.agentId && !p.agentPaidDate) p.agentPaidDate = data.date;
         if (p && data.type === 'Chargeback') p.status = 'Chargeback';
         logActivity(`${id ? 'Updated' : 'Logged'} ${money2(data.amount)} ${data.type} from ${data.carrier}`);
         save(); closeModal(); renderAll(); toast('Payment saved');
@@ -266,6 +299,7 @@
         <div class="field"><label>Default commission % — IUL</label><input name="r_iul" type="number" step="0.5" value="${esc(s.rates['IUL'])}"></div>
         <div class="field"><label>Default commission % — Whole Life</label><input name="r_whole" type="number" step="0.5" value="${esc(s.rates['Whole Life'])}"></div>
         <div class="field"><label>Default advance %</label><input name="advance" type="number" step="1" value="${esc(s.advance)}"></div>
+        <div class="field"><label>Override grace (days after agent is paid)</label><input name="overrideGraceDays" type="number" step="1" min="0" value="${esc(s.overrideGraceDays == null ? 7 : s.overrideGraceDays)}"></div>
         <div class="field"><label>Theme</label><select name="theme">${opts(['auto', 'light', 'dark'], s.theme || 'auto')}</select></div>
         <div class="field"><label>Danger zone</label><button type="button" class="btn btn-danger" id="wipe">Erase all data</button></div>
         ${remote ? `<div class="full" style="border-top:1px solid var(--border);padding-top:10px"><b>Change password</b> (signed in as ${esc(me.username)})</div>
@@ -277,7 +311,7 @@
       form.addEventListener('submit', async e => {
         e.preventDefault();
         const d = Object.fromEntries(new FormData(form).entries());
-        s.agentName = d.agentName; s.rates = { 'Term Life': +d.r_term || 0, 'IUL': +d.r_iul || 0, 'Whole Life': +d.r_whole || 0 }; s.advance = +d.advance || 0; s.theme = d.theme;
+        s.agentName = d.agentName; s.rates = { 'Term Life': +d.r_term || 0, 'IUL': +d.r_iul || 0, 'Whole Life': +d.r_whole || 0 }; s.advance = +d.advance || 0; s.overrideGraceDays = Math.max(0, +d.overrideGraceDays || 0); s.theme = d.theme;
         if (remote && d.pw_new) {
           try { await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ current: d.pw_cur, next: d.pw_new }) }); toast('Password changed'); }
           catch (err) { toast(err.message); return; }
@@ -322,6 +356,8 @@
     if (a === 'edit-client') openClientForm(b.dataset.id);
     if (a === 'edit-policy') openPolicyForm(b.dataset.id);
     if (a === 'edit-payment') openPaymentForm(b.dataset.id);
+    if (a === 'new-agent') openAgentForm();
+    if (a === 'edit-agent') openAgentForm(b.dataset.id);
     if (a === 'goto-client') { ui.clientSel = b.dataset.id; showTab('clients'); }
     if (a === 'quote-client') { const c = clientById(b.dataset.id); showTab('cheatsheet'); if (c && c.height && c.weight) { ui.buildPreset = { h: c.height, w: c.weight }; } }
   });
@@ -333,13 +369,14 @@
     const sumAP = arr => arr.reduce((s, p) => s + annualPremium(p), 0);
     const mPol = live.filter(p => monthKey(p.submittedDate) === ym), yPol = live.filter(p => (p.submittedDate || '').startsWith(yr));
     const recYTD = db.payments.filter(x => (x.date || '').startsWith(yr)).reduce((s, x) => s + Number(x.amount || 0), 0);
-    const openExp = live.filter(p => ['Submitted', 'Pending', 'Approved', 'Issued'].includes(p.status)).reduce((s, p) => s + expectedAdvance(p) - receivedFor(p.id), 0);
+    const openExp = live.filter(p => !p.agentId && ['Submitted', 'Pending', 'Approved', 'Issued'].includes(p.status)).reduce((s, p) => s + expectedAdvance(p) - receivedFor(p.id), 0);
     const due = db.clients.filter(c => c.followUp && c.followUp <= today()).length;
     const tiles = [
       ['AP written this month', money(sumAP(mPol)), `${mPol.length} polic${mPol.length === 1 ? 'y' : 'ies'}`],
       ['AP written YTD', money(sumAP(yPol)), `${yPol.length} policies`],
       ['Commission received YTD', money(recYTD), 'from the payment ledger', recYTD >= 0 ? 'good' : 'bad'],
       ['Commission in the pipeline', money(openExp), 'expected advance not yet received'],
+      ...(db.agents && db.agents.length ? (() => { const ov = db.policies.map(p => ({ p, s: overrideStatus(p) })).filter(x => ['Pending', 'Due', 'Late'].includes(x.s)); const late = ov.filter(x => x.s === 'Late').length; return [['Override pending', money(ov.reduce((s, x) => s + dueFor(x.p) - gotFor(x.p), 0)), late ? `${late} LATE — not received` : `${ov.length} downline polic${ov.length === 1 ? 'y' : 'ies'} open`, late ? 'bad' : '']]; })() : []),
       ['Clients', db.clients.length, `${db.clients.filter(c => c.status === 'Client').length} active clients`],
       ['Follow-ups due', due, due ? 'overdue or due today' : 'nothing due', due ? 'bad' : '']
     ];
@@ -434,10 +471,10 @@
       ['Policies shown', list.length, `${live.length} active`],
       ['Annual premium', money(live.reduce((s, p) => s + annualPremium(p), 0)), 'active policies'],
       ['Face amount', money(live.reduce((s, p) => s + Number(p.face || 0), 0)), 'active policies'],
-      ['Expected first-year commission', money(live.reduce((s, p) => s + expectedTotal(p), 0)), 'at your rates']
+      ['Expected first-year commission', money(live.reduce((s, p) => s + (p.agentId ? expectedOverride(p) : expectedTotal(p)), 0)), 'your commission + overrides']
     ];
     $('#policy-tiles').innerHTML = t.map(x => `<div class="tile"><div class="label">${esc(x[0])}</div><div class="value">${esc(x[1])}</div><div class="sub">${esc(x[2])}</div></div>`).join('');
-    const rows = list.map(p => `<tr data-id="${p.id}"><td><b>${esc(clientName(clientById(p.clientId)))}</b></td><td>${esc(p.carrier)}<br><span class="muted">${esc(p.product || '')} ${p.policyNo ? '#' + esc(p.policyNo) : ''}</span></td><td>${esc(p.productType)}</td><td>${pill(p.status)}</td><td class="num">${money(p.face)}</td><td class="num">${money2(p.premium)}<br><span class="muted">${esc(p.mode || 'Monthly')}</span></td><td class="num">${money(annualPremium(p))}</td><td class="num">${money(expectedAdvance(p))}<br><span class="muted">${p.commRate}% · ${p.advance}% adv</span></td><td class="num">${money(receivedFor(p.id))}</td><td>${fmtDate(p.submittedDate)}</td></tr>`).join('');
+    const rows = list.map(p => `<tr data-id="${p.id}"><td><b>${esc(clientName(clientById(p.clientId)))}</b>${p.agentId ? `<br><span class="pill s-pending">${esc(agentName(agentById(p.agentId)))}</span>` : ''}</td><td>${esc(p.carrier)}<br><span class="muted">${esc(p.product || '')} ${p.policyNo ? '#' + esc(p.policyNo) : ''}</span></td><td>${esc(p.productType)}</td><td>${pill(p.status)}</td><td class="num">${money(p.face)}</td><td class="num">${money2(p.premium)}<br><span class="muted">${esc(p.mode || 'Monthly')}</span></td><td class="num">${money(annualPremium(p))}</td><td class="num">${money(dueFor(p))}<br><span class="muted">${p.agentId ? overridePct(p) + '% override' : p.commRate + '%'} · ${p.advance}% adv</span></td><td class="num">${money(gotFor(p))}</td><td>${fmtDate(p.submittedDate)}</td></tr>`).join('');
     $('#policy-table-wrap').innerHTML = list.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Client</th><th>Carrier</th><th>Type</th><th>Status</th><th class="num">Face</th><th class="num">Premium</th><th class="num">AP</th><th class="num">Advance due</th><th class="num">Received</th><th>Submitted</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">${db.policies.length ? 'No policies match.' : 'No policies yet — click + Policy.'}</div>`;
     $$('#policy-table-wrap tbody tr').forEach(tr => tr.addEventListener('click', () => openPolicyForm(tr.dataset.id)));
   }
@@ -453,13 +490,15 @@
     const sum = arr => arr.reduce((s, x) => s + Number(x.amount || 0), 0);
     const pos = sum(pays.filter(x => x.amount > 0)), neg = sum(pays.filter(x => x.amount < 0));
     const live = db.policies.filter(p => (p.submittedDate || '').startsWith(yr) && !['Declined', 'Lapsed', 'Chargeback'].includes(p.status));
-    const expTot = live.reduce((s, p) => s + expectedTotal(p), 0);
-    const owedRows = db.policies.filter(p => ['Approved', 'Issued', 'Paid'].includes(p.status)).map(p => ({ p, owed: expectedAdvance(p) - receivedFor(p.id) })).filter(r => r.owed > 0.5).sort((a, b) => b.owed - a.owed);
+    const expTot = live.reduce((s, p) => s + (p.agentId ? expectedOverride(p) : expectedTotal(p)), 0);
+    const ovYtd = pays.filter(x => x.type === 'Override').reduce((s, x) => s + Number(x.amount || 0), 0);
+    const owedRows = db.policies.filter(p => ['Approved', 'Issued', 'Paid'].includes(p.status)).map(p => ({ p, owed: dueFor(p) - gotFor(p) })).filter(r => r.owed > 0.5).sort((a, b) => b.owed - a.owed);
     const owed = owedRows.reduce((s, r) => s + r.owed, 0);
     const tiles = [
       ['Received in ' + yr, money(pos + neg), `${pays.length} payments`, 'good'],
       ['Chargebacks in ' + yr, money(neg), 'negative payments', neg ? 'bad' : ''],
-      ['Expected first-year commission', money(expTot), `policies submitted in ${yr}`],
+      ['Expected first-year commission', money(expTot), `policies submitted in ${yr}, incl. overrides`],
+      ['Overrides received in ' + yr, money(ovYtd), 'payments typed Override'],
       ['Still owed to you', money(owed), `${owedRows.length} issued/paid policies`]
     ];
     $('#money-tiles').innerHTML = tiles.map(t => `<div class="tile ${t[3] || ''}"><div class="label">${esc(t[0])}</div><div class="value">${esc(t[1])}</div><div class="sub">${esc(t[2])}</div></div>`).join('');
@@ -468,7 +507,7 @@
     const byCar = {}; pays.forEach(x => { byCar[x.carrier || 'Other'] = (byCar[x.carrier || 'Other'] || 0) + Number(x.amount || 0); });
     const carRows = Object.entries(byCar).sort((a, b) => b[1] - a[1]); const cmax = Math.max(1, ...carRows.map(r => Math.abs(r[1])));
     $('#money-carrier').innerHTML = carRows.length ? `<ul class="bars-list">${carRows.map(([c, v]) => `<li><span>${esc(c)}</span><div class="track"><div class="fill" style="width:${Math.round(100 * Math.abs(v) / cmax)}%"></div></div><span class="amt">${money(v)}</span></li>`).join('')}</ul>` : '<div class="empty">No payments logged for this year.</div>';
-    $('#money-owed').innerHTML = owedRows.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Client</th><th>Carrier</th><th>Status</th><th class="num">Advance due</th><th class="num">Received</th><th class="num">Owed</th><th></th></tr></thead><tbody>${owedRows.map(({ p, owed }) => `<tr><td>${esc(clientName(clientById(p.clientId)))}</td><td>${esc(p.carrier)} ${esc(p.product || '')}</td><td>${pill(p.status)}</td><td class="num">${money2(expectedAdvance(p))}</td><td class="num">${money2(receivedFor(p.id))}</td><td class="num"><b>${money2(owed)}</b></td><td><button class="btn btn-sm" data-action="new-payment" data-policy="${p.id}">Log payment</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nothing outstanding. Policies marked Approved, Issued or Paid show here until their advance is logged.</div>';
+    $('#money-owed').innerHTML = owedRows.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Client</th><th>Carrier</th><th>Status</th><th class="num">Advance due</th><th class="num">Received</th><th class="num">Owed</th><th></th></tr></thead><tbody>${owedRows.map(({ p, owed }) => `<tr><td>${esc(clientName(clientById(p.clientId)))}${p.agentId ? `<br><span class="muted">override · ${esc(agentName(agentById(p.agentId)))}</span>` : ''}</td><td>${esc(p.carrier)} ${esc(p.product || '')}</td><td>${pill(p.status)}${p.agentId ? ' ' + pill(overrideStatus(p) || '—') : ''}</td><td class="num">${money2(dueFor(p))}</td><td class="num">${money2(gotFor(p))}</td><td class="num"><b>${money2(owed)}</b></td><td><button class="btn btn-sm" data-action="new-payment" data-policy="${p.id}">Log payment</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nothing outstanding. Policies marked Approved, Issued or Paid show here until their advance is logged.</div>';
     const prow = pays.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(x => { const p = policyById(x.policyId); return `<tr data-id="${x.id}"><td>${fmtDate(x.date)}</td><td>${esc(x.type)}</td><td>${esc(x.carrier)}</td><td>${p ? esc(clientName(clientById(p.clientId))) + ' · ' + esc(p.product || '') : '<span class="muted">—</span>'}</td><td>${esc(x.note || '')}</td><td class="num" style="color:${x.amount < 0 ? 'var(--bad)' : 'inherit'}">${money2(x.amount)}</td></tr>`; }).join('');
     $('#payment-table-wrap').innerHTML = pays.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Date</th><th>Type</th><th>Carrier</th><th>Policy</th><th>Note</th><th class="num">Amount</th></tr></thead><tbody>${prow}</tbody></table></div>` : '<div class="empty">No payments yet — log commission statements as they come in.</div>';
     $$('#payment-table-wrap tbody tr').forEach(tr => tr.addEventListener('click', () => openPaymentForm(tr.dataset.id)));
@@ -588,9 +627,80 @@
     $('#tab-bank').hidden = !remote; $('#btn-logout').hidden = !remote;
     applyTheme();
     const start = (location.hash || '#dashboard').slice(1);
-    showTab(['dashboard', 'clients', 'policies', 'money', 'bank', 'cheatsheet'].includes(start) ? start : 'dashboard');
+    showTab(['dashboard', 'clients', 'policies', 'money', 'overrides', 'bank', 'cheatsheet'].includes(start) ? start : 'dashboard');
   })();
   $('#btn-logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/login'; });
+
+  // ---------- AGENTS & OVERRIDES ----------
+  function agentForm(a) {
+    a = a || {};
+    return `
+      <form id="agent-form" class="form-grid">
+        <div class="field"><label>Agent name</label><input name="name" value="${esc(a.name)}" required></div>
+        <div class="field"><label>Status</label><select name="status">${opts(AGENT_STATUSES, a.status || 'Active')}</select></div>
+        <div class="field"><label>Phone</label><input name="phone" value="${esc(a.phone)}" type="tel"></div>
+        <div class="field"><label>Email</label><input name="email" value="${esc(a.email)}" type="email"></div>
+        <div class="field"><label>Their contract level (%)</label><input name="level" value="${esc(a.level == null ? '' : a.level)}" type="number" step="0.5" placeholder="e.g. 80"></div>
+        <div class="field"><label>Your override on them (% of annual premium)</label><input name="overridePct" value="${esc(a.overridePct == null ? '' : a.overridePct)}" type="number" step="0.5" required placeholder="e.g. 20"></div>
+        <div class="field"><label>Start date</label><input name="startDate" value="${esc(a.startDate)}" type="date"></div>
+        <div class="field"><label>Upline / notes</label><input name="notes" value="${esc(a.notes)}"></div>
+        <div class="form-actions full">
+          <div>${a.id ? '<button type="button" class="btn btn-ghost btn-danger" data-del>Remove agent</button>' : ''}</div>
+          <div class="right"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn btn-primary">Save</button></div>
+        </div>
+      </form>`;
+  }
+  function openAgentForm(id) {
+    const a = id ? agentById(id) : null;
+    openModal(a ? 'Edit agent' : 'New downline agent', agentForm(a), body => {
+      const form = $('#agent-form');
+      form.addEventListener('submit', e => {
+        e.preventDefault();
+        const d = Object.fromEntries(new FormData(form).entries());
+        d.level = d.level === '' ? '' : Number(d.level); d.overridePct = Number(d.overridePct) || 0;
+        if (a) { Object.assign(a, d); logActivity(`Updated agent ${a.name}`); }
+        else { db.agents = db.agents || []; db.agents.push(Object.assign({ id: uid(), createdAt: today() }, d)); logActivity(`Added downline agent ${d.name}`); }
+        save(); closeModal(); renderAll(); toast('Agent saved');
+      });
+      $('[data-cancel]', body).addEventListener('click', closeModal);
+      const del = $('[data-del]', body);
+      if (del) del.addEventListener('click', () => {
+        const n = db.policies.filter(p => p.agentId === a.id).length;
+        if (!confirm(`Remove ${a.name}?${n ? ` ${n} polic${n === 1 ? 'y' : 'ies'} will be moved to you.` : ''}`)) return;
+        db.policies.forEach(p => { if (p.agentId === a.id) { p.agentId = ''; delete p.agentPaidDate; } });
+        db.agents = db.agents.filter(x => x.id !== a.id); save(); closeModal(); renderAll(); toast('Agent removed');
+      });
+    });
+  }
+  function renderOverrides() {
+    const agents = db.agents || [];
+    const rows = db.policies.filter(p => p.agentId).map(p => ({ p, s: overrideStatus(p), due: dueFor(p), got: gotFor(p) }));
+    const open = rows.filter(r => ['Pending', 'Due', 'Late'].includes(r.s)), late = open.filter(r => r.s === 'Late');
+    const yr = String(new Date().getFullYear());
+    const recvYtd = db.payments.filter(x => x.type === 'Override' && (x.date || '').startsWith(yr)).reduce((s, x) => s + Number(x.amount || 0), 0);
+    const tiles = [
+      ['Override pending', money(open.reduce((s, r) => s + r.due - r.got, 0)), `${open.length} open polic${open.length === 1 ? 'y' : 'ies'}`],
+      ['Late (agent paid, you weren\'t)', money(late.reduce((s, r) => s + r.due - r.got, 0)), `${late.length} polic${late.length === 1 ? 'y' : 'ies'} past ${db.settings.overrideGraceDays || 0}-day grace`, late.length ? 'bad' : ''],
+      ['Overrides received YTD', money(recvYtd), 'payments typed Override', 'good'],
+      ['Downline agents', agents.length, `${agents.filter(a => a.status === 'Active').length} active`]
+    ];
+    $('#ov-tiles').innerHTML = tiles.map(t => `<div class="tile ${t[3] || ''}"><div class="label">${esc(t[0])}</div><div class="value">${esc(t[1])}</div><div class="sub">${esc(t[2])}</div></div>`).join('');
+    // agents rollup
+    $('#ov-agents').innerHTML = agents.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Agent</th><th>Status</th><th>Level</th><th>Override</th><th class="num">Policies</th><th class="num">AP</th><th class="num">Override expected</th><th class="num">Received</th><th class="num">Outstanding</th></tr></thead><tbody>${agents.map(a => {
+      const ps = db.policies.filter(p => p.agentId === a.id && !['Declined', 'Lapsed', 'Chargeback'].includes(p.status));
+      const exp = ps.reduce((s, p) => s + dueFor(p), 0), got = ps.reduce((s, p) => s + gotFor(p), 0);
+      return `<tr data-agent="${a.id}"><td><b>${esc(a.name)}</b><br><span class="muted">${esc(a.phone || a.email || '')}</span></td><td>${pill(a.status)}</td><td>${a.level === '' || a.level == null ? '—' : esc(a.level) + '%'}</td><td>${esc(a.overridePct)}%</td><td class="num">${ps.length}</td><td class="num">${money(ps.reduce((s, p) => s + annualPremium(p), 0))}</td><td class="num">${money(exp)}</td><td class="num">${money(got)}</td><td class="num"><b>${money(exp - got)}</b></td></tr>`;
+    }).join('')}</tbody></table></div>` : '<div class="empty">No downline agents yet. Click + Agent, then set "Written by" on their policies.</div>';
+    $$('#ov-agents tr[data-agent]').forEach(tr => tr.addEventListener('click', () => openAgentForm(tr.dataset.agent)));
+    // policies
+    const f = ui.ovFilter; $('#ov-filter').value = f;
+    const list = rows.filter(r => f === 'all' ? true : f === 'late' ? r.s === 'Late' : f === 'paid' ? r.s === 'Paid' : ['Pending', 'Due', 'Late'].includes(r.s));
+    const order = { Late: 0, Due: 1, Pending: 2, Paid: 3, '': 4 };
+    list.sort((a, b) => order[a.s] - order[b.s] || (b.p.agentPaidDate || b.p.issuedDate || '').localeCompare(a.p.agentPaidDate || a.p.issuedDate || ''));
+    const flag = s => s === 'Late' ? '<span class="pill s-lost">LATE</span>' : s === 'Due' ? '<span class="pill s-quoted">Due</span>' : s === 'Paid' ? '<span class="pill s-paid">Paid</span>' : s === 'Pending' ? '<span class="pill s-pending">Pending</span>' : '<span class="pill">—</span>';
+    $('#ov-table').innerHTML = list.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Override</th><th>Agent</th><th>Client / carrier</th><th>Policy</th><th class="num">AP</th><th>Agent paid</th><th class="num">Override due</th><th class="num">Received</th><th class="num">Outstanding</th><th></th></tr></thead><tbody>${list.map(({ p, s, due, got }) => `<tr style="cursor:default"><td>${flag(s)}${s === 'Late' ? `<br><span class="muted">${Math.floor((new Date(today()) - new Date(p.agentPaidDate)) / 86400000)} days ago</span>` : ''}</td><td><b>${esc(agentName(agentById(p.agentId)))}</b></td><td>${esc(clientName(clientById(p.clientId)))}<br><span class="muted">${esc(p.carrier)} ${esc(p.product || '')}</span></td><td>${pill(p.status)}<br><span class="muted">${p.policyNo ? '#' + esc(p.policyNo) : ''}</span></td><td class="num">${money(annualPremium(p))}</td><td>${p.agentPaidDate ? fmtDate(p.agentPaidDate) : '<span class="muted">not yet</span>'}</td><td class="num">${money2(due)}<br><span class="muted">${overridePct(p)}% · ${p.advance}% adv</span></td><td class="num">${money2(got)}</td><td class="num"><b>${money2(Math.max(0, due - got))}</b></td><td style="white-space:nowrap">${s !== 'Paid' && s ? `<button class="btn btn-sm btn-primary" data-action="new-payment" data-policy="${p.id}">Log override</button> ` : ''}<button class="btn btn-sm" data-action="edit-policy" data-id="${p.id}">Edit</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${rows.length ? 'Nothing in this view.' : 'No downline policies yet. Add a policy and set "Written by" to the agent.'}</div>`;
+  }
+  $('#ov-filter').addEventListener('change', e => { ui.ovFilter = e.target.value; renderOverrides(); });
 
   // ---------- BANK (server mode only) ----------
   let bankData = null;
@@ -695,18 +805,20 @@
     if (!list.length) { el.innerHTML = '<div class="empty">Nothing in this view.</div>'; return; }
     el.innerHTML = `<div class="table-scroll"><table class="data"><thead><tr><th>Date</th><th>Description</th><th>Account</th><th class="num">Amount</th><th>Carrier</th><th></th></tr></thead><tbody>${list.map(t => `<tr data-id="${esc(t.id)}" style="cursor:default">
       <td>${fmtDate(t.date)}</td><td>${esc(t.description)}<br><span class="muted">${esc(t.source)}${t.ignored ? ' · ignored' : ''}</span></td><td>${esc(t.account || '')}</td><td class="num" style="color:${t.amount < 0 ? 'var(--bad)' : 'inherit'}">${money2(t.amount)}</td>
-      <td>${t.paymentId ? pill(t.carrier || 'Other') : `<select data-carrier>${opts(CARRIERS, t.carrier, '— no match —')}</select>${t.auto ? '<br><span class="muted">auto-matched</span>' : ''}`}</td>
+      <td>${t.paymentId ? pill(t.carrier || 'Other') : `<select data-carrier>${opts(CARRIERS, t.carrier, '— no match —')}</select><br><select data-type style="margin-top:4px"><option value="Commission advance">My commission</option><option value="Override" ${t.ledgerType === 'Override' ? 'selected' : ''}>Override (downline)</option></select>${t.auto ? '<br><span class="muted">auto-matched</span>' : ''}`}</td>
       <td style="white-space:nowrap">${t.paymentId ? '<span class="pill s-paid">in ledger</span>' : `<button class="btn btn-sm btn-primary" data-ledger ${t.carrier ? '' : 'disabled title="Pick a carrier first"'}>Add to ledger</button> <button class="btn btn-sm btn-ghost" data-ignore>${t.ignored ? 'Unignore' : 'Ignore'}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
     $$('tr[data-id]', el).forEach(tr => {
       const id = tr.dataset.id;
       const sel = $('[data-carrier]', tr); if (sel) sel.addEventListener('change', async () => { const r = await api('/api/bank/transactions/' + id, { method: 'POST', body: JSON.stringify({ carrier: sel.value }) }); Object.assign(bankData.transactions.find(t => t.id === id), r.transaction); renderBankTable(); });
+      const ty = $('[data-type]', tr); if (ty) ty.addEventListener('change', () => { bankData.transactions.find(t => t.id === id).ledgerType = ty.value; });
       const lg = $('[data-ledger]', tr); if (lg) lg.addEventListener('click', () => addToLedger([id]));
       const ig = $('[data-ignore]', tr); if (ig) ig.addEventListener('click', async () => { const t = bankData.transactions.find(x => x.id === id); const r = await api('/api/bank/transactions/' + id, { method: 'POST', body: JSON.stringify({ ignored: !t.ignored }) }); Object.assign(t, r.transaction); renderBankTable(); });
     });
   }
   async function addToLedger(ids) {
     try {
-      const r = await api('/api/bank/ledger', { method: 'POST', body: JSON.stringify({ ids }) });
+      const types = {}; ids.forEach(id => { const t = bankData.transactions.find(x => x.id === id); if (t && t.ledgerType) types[id] = t.ledgerType; });
+      const r = await api('/api/bank/ledger', { method: 'POST', body: JSON.stringify({ ids, types }) });
       db = merge(r.data); bankData = r.bank; renderBankTable(); toast(`Added ${r.added} payment${r.added === 1 ? '' : 's'} to the Money ledger`);
     } catch (e) { toast(e.message); }
   }
