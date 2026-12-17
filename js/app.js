@@ -27,7 +27,7 @@
   // ---------- state ----------
   let db = defaults();
   let remote = false, me = null, saveTimer = null;   // remote = served by server/index.js with a login
-  let ui = { clientSel: null, product: null, cheatSearch: '', showAllCols: false, moneyYear: new Date().getFullYear(), bankFilter: 'deposits', ovFilter: 'open' };
+  let ui = { clientSel: null, product: null, cheatSearch: '', showAllCols: false, moneyYear: new Date().getFullYear(), bankFilter: 'deposits', ovFilter: 'open', resOpen: null };
 
   function defaults() {
     return {
@@ -106,7 +106,7 @@
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b) showTab(b.dataset.tab); });
 
   function render(name) {
-    ({ dashboard: renderDashboard, clients: renderClients, policies: renderPolicies, money: renderMoney, overrides: renderOverrides, bank: renderBank, cheatsheet: renderCheat }[name] || (() => {}))();
+    ({ dashboard: renderDashboard, clients: renderClients, policies: renderPolicies, money: renderMoney, overrides: renderOverrides, bank: renderBank, resources: renderResources, cheatsheet: renderCheat }[name] || (() => {}))();
   }
   function renderAll() { const active = $('.tab.active').dataset.tab; render(active); }
 
@@ -351,6 +351,7 @@
     const b = e.target.closest('[data-action]'); if (!b) return;
     const a = b.dataset.action;
     if (a === 'new-client') openClientForm();
+    if (a === 'import-leads') openLeadImport();
     if (a === 'new-policy') openPolicyForm(null, b.dataset.client || null);
     if (a === 'new-payment') openPaymentForm(null, b.dataset.policy ? policyById(b.dataset.policy) : null);
     if (a === 'edit-client') openClientForm(b.dataset.id);
@@ -422,7 +423,7 @@
   function renderClients() {
     const sf = $('#client-status-filter'); if (sf.options.length === 1) sf.innerHTML += opts(CLIENT_STATUSES);
     const q = ($('#client-search').value || '').toLowerCase(), st = sf.value;
-    let list = db.clients.filter(c => (!st || c.status === st) && (!q || [c.first, c.last, c.phone, c.email, c.notes, c.health, c.source].join(' ').toLowerCase().includes(q)));
+    let list = db.clients.filter(c => (!st || c.status === st) && (!q || [c.first, c.last, c.phone, c.email, c.notes, c.health, c.source, c.leadList].join(' ').toLowerCase().includes(q)));
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || clientName(a).localeCompare(clientName(b)));
     const rows = list.map(c => {
       const pols = db.policies.filter(p => p.clientId === c.id);
@@ -447,7 +448,7 @@
         <dt>DOB / age</dt><dd>${c.dob ? `${fmtDate(c.dob)} (${ageFromDob(c.dob)})` : '—'}</dd>
         <dt>State</dt><dd>${esc(c.state || '—')}</dd>
         <dt>Build</dt><dd>${h || c.weight ? `${h} ${c.weight ? c.weight + ' lb' : ''}` : '—'}${c.tobacco === 'Yes' ? ' · <b>Tobacco</b>' : ''}</dd>
-        <dt>Source</dt><dd>${esc(c.source || '—')}</dd>
+        <dt>Source</dt><dd>${esc(c.source || '—')}${c.leadList ? ` · ${esc(c.leadList)}` : ''}</dd>
         <dt>Follow-up</dt><dd>${c.followUp ? fmtDate(c.followUp) : '—'}</dd>
       </dl>
       ${c.health ? `<h3>Health / meds</h3><div class="notes-pre">${esc(c.health)}</div><br>` : ''}
@@ -455,6 +456,88 @@
       <div class="card-head"><h3>Policies (${pols.length})</h3><button class="btn btn-sm" data-action="new-policy" data-client="${c.id}">+ Policy</button></div>
       ${pols.length ? `<ul class="mini-list">${pols.map(p => `<li><span><b>${esc(p.carrier)}</b> ${esc(p.product || '')}<br><span class="muted">${esc(p.productType)} · ${money(p.face)} face · ${money2(p.premium)}/${esc({ Monthly: 'mo', Quarterly: 'qtr', 'Semi-annual': '6 mo', Annual: 'yr' }[p.mode || 'Monthly'] || 'mo')}</span></span><span style="text-align:right">${pill(p.status)}<br><button class="btn btn-sm" data-action="edit-policy" data-id="${p.id}">Edit</button></span></li>`).join('')}</ul>` : '<div class="muted">No policies yet.</div>'}`;
   }
+  // ---------- lead import (CSV from a lead vendor) ----------
+  const STATE_NAMES = { alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE', florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY', 'district of columbia': 'DC' };
+  // Header patterns for the client fields; anything else useful lands in notes under its own header.
+  const LEAD_COLS = { first: /^first ?name$|^first$/, last: /^last ?name$|^last$/, full: /^(full )?name$/, email: /e-?mail/, phone: /phone|mobile|cell/, dob: /^dob$|birth/, state: /^state$/, leadDate: /^date\/time$|^date$|created|submitted/ };
+  const LEAD_NOTE_COLS = [
+    [/interested in|product/, 'Interested in'], [/coverage/, 'Coverage wanted'], [/best time/, 'Best time to call'], [/marital/, 'Marital status'],
+    [/military status/, 'Military status'], [/branch/, 'Branch'], [/^beneficiary$/, 'Beneficiary'], [/beneficiary name/, 'Beneficiary name'],
+    [/^gender$/, 'Gender'], [/^ad$|campaign/, 'Ad'], [/trusted ?form/, 'TrustedForm']
+  ];
+  const LEAD_HEALTH_COLS = [[/heart|stroke|cancer/, 'Heart attack / stroke / cancer']];
+  const digits = s => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  function usDate(s) {
+    const m = String(s || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/);
+    if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`; }
+    return /^\d{4}-\d{2}-\d{2}/.test(String(s || '').trim()) ? String(s).trim().slice(0, 10) : '';
+  }
+  function parseLeadCsv(text) {
+    const lines = csvRows(text); if (lines.length < 2) return [];
+    const hdr = lines[0].map(h => h.trim().toLowerCase()), col = re => hdr.findIndex(h => re.test(h));
+    const idx = Object.fromEntries(Object.entries(LEAD_COLS).map(([k, re]) => [k, col(re)]));
+    if (idx.first < 0 && idx.full < 0) return [];
+    const extra = (list, r) => list.map(([re, label]) => { const i = col(re); const v = i >= 0 ? (r[i] || '').trim() : ''; return v ? `${label}: ${v}` : ''; }).filter(Boolean);
+    return lines.slice(1).map(r => {
+      const g = k => idx[k] >= 0 ? (r[idx[k]] || '').trim() : '';
+      let first = g('first'), last = g('last');
+      if (!first && g('full')) { const p = g('full').split(/\s+/); first = p.shift(); last = p.join(' '); }
+      const st = g('state'), state = STATE_NAMES[st.toLowerCase()] || (US_STATES.includes(st.toUpperCase()) ? st.toUpperCase() : '');
+      const hist = extra(LEAD_HEALTH_COLS, r);
+      return { first, last, email: g('email'), phone: g('phone'), dob: usDate(g('dob')), state, leadDate: usDate(g('leadDate')), notes: extra(LEAD_NOTE_COLS, r), health: hist.join('\n') };
+    }).filter(l => l.first || l.last);
+  }
+  function openLeadImport() {
+    openModal('Import leads', `
+      <p class="muted">CSV from your lead vendor. Name, phone, email, DOB and state go into the client fields; coverage, beneficiary, military info and the rest go into notes. Leads whose phone or email is already in the CRM are skipped.</p>
+      <div class="form-grid">
+        <div class="field full"><label>Lead list name</label><input id="lead-list" placeholder="e.g. Aged vet leads FL"></div>
+        <div class="field"><label>Lead source</label><select id="lead-source">${opts(LEAD_SOURCES, 'Purchased lead')}</select></div>
+        <div class="field"><label>CSV file</label><input type="file" id="lead-file" accept=".csv,text/csv,.txt"></div>
+      </div>
+      <div id="lead-preview" style="margin-top:10px"></div>`, body => {
+      let leads = [];
+      $('#lead-file', body).addEventListener('change', async e => {
+        const f = e.target.files[0]; if (!f) return;
+        leads = parseLeadCsv(await f.text());
+        const el = $('#lead-preview', body);
+        if (!leads.length) { el.innerHTML = '<div style="color:var(--bad)">Could not find a name column in that file.</div>'; return; }
+        const plan = planLeadImport(leads);
+        el.innerHTML = `<div><b>${leads.length}</b> leads in the file: <b>${plan.add.length}</b> new, ${plan.dupes} already in the CRM or repeated in the file.</div>
+          <div class="table-scroll"><table class="data"><thead><tr><th>Name</th><th>Phone</th><th>Age</th><th>St</th></tr></thead><tbody>${plan.add.slice(0, 5).map(l => `<tr><td>${esc(clientName(l))}</td><td>${esc(l.phone)}</td><td>${esc(ageFromDob(l.dob))}</td><td>${esc(l.state)}</td></tr>`).join('')}</tbody></table></div>
+          <div class="form-actions"><div></div><div class="right"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn btn-primary" id="lead-go" ${plan.add.length ? '' : 'disabled'}>Add ${plan.add.length} leads</button></div></div>`;
+        $('[data-cancel]', el).addEventListener('click', closeModal);
+        $('#lead-go', el).addEventListener('click', () => {
+          const list = $('#lead-list', body).value.trim(), source = $('#lead-source', body).value, n = importLeads(leads, list, source);
+          logActivity(`Imported ${n} leads${list ? ' from ' + list : ''}`); save(); closeModal(); ui.clientSel = null; showTab('clients'); toast(`Added ${n} leads`);
+        });
+      });
+    });
+  }
+  // Matches each lead to an existing client (or an earlier row) by phone or email.
+  function planLeadImport(leads) {
+    const byPhone = new Map(), byEmail = new Map(), add = [], extraPhones = [];
+    const index = c => { const p = digits(c.phone), m = (c.email || '').toLowerCase(); if (p) byPhone.set(p, c); if (m) byEmail.set(m, c); };
+    db.clients.forEach(index);
+    let dupes = 0;
+    for (const l of leads) {
+      const p = digits(l.phone), m = l.email.toLowerCase(), hit = (p && byPhone.get(p)) || (m && byEmail.get(m));
+      if (hit) { dupes++; if (p && digits(hit.phone) !== p) extraPhones.push([hit, l.phone]); continue; }
+      add.push(l); index(l);
+    }
+    return { add, dupes, extraPhones };
+  }
+  function importLeads(leads, list, source) {
+    const plan = planLeadImport(leads);
+    for (const l of plan.add) {
+      const notes = (l.leadDate ? [`Lead date: ${fmtDate(l.leadDate)}`] : []).concat(l.notes);
+      Object.assign(l, { id: uid(), createdAt: today(), status: 'Lead', source, leadList: list, tobacco: '', notes: notes.join('\n') });
+      db.clients.push(l);
+    }
+    for (const [c, phone] of plan.extraPhones) if (!(c.notes || '').includes(phone)) c.notes = (c.notes ? c.notes + '\n' : '') + `Also gave phone: ${phone}`;
+    return plan.add.length;
+  }
+
   $('#client-search').addEventListener('input', renderClients);
   $('#client-status-filter').addEventListener('change', renderClients);
 
@@ -616,6 +699,34 @@
   }
   function highlight(abbr, key) { const tr = $(`.chart-card[data-abbr="${abbr}"] tr[data-h="${CSS.escape(key)}"]`); if (tr) tr.classList.add('hl'); }
 
+  // ---------- RESOURCES ----------
+  // Files live in resources/. Add an entry here to list a new one.
+  const RESOURCES = [
+    { file: 'resources/Data_Mortgage_Setter_Script_Shilla.pdf', title: 'Data Mortgage Setter Script', who: 'Shilla',
+      about: 'For mortgage protection data leads: opener, purpose, quick facts, booking with both spouses, rebuttals, compliance, CRM note template.' },
+    { file: 'resources/Mortgage_Protection_Setter_Script_Shilla.pdf', title: 'Mortgage Protection Setter Script', who: 'Shilla',
+      about: 'Opener and the why, quick facts, handoff to Kadyn, objections, voicemail and text, CRM note template.' },
+    { file: 'resources/Final_Expense_Life_Setter_Script_Shilla.pdf', title: 'Final Expense & Life Setter Script', who: 'Shilla',
+      about: 'Opener and the goal, quick facts, handoff to Kadyn, objections, voicemail and text, CRM note template.' },
+    { file: 'resources/Veteran_Life_Setter_Script_Shilla.pdf', title: 'Veteran Life Setter Script', who: 'Shilla',
+      about: 'Opener and the why, quick facts, handoff to Kadyn, objections, voicemail and text, CRM note template.' },
+  ];
+  function renderResources() {
+    $('#resource-list').innerHTML = RESOURCES.map((r, i) => `<div class="card resource">
+      <div class="card-head">
+        <div><h2>${esc(r.title)}</h2><div class="muted">For ${esc(r.who)} · PDF</div></div>
+        <div class="view-actions">
+          <button class="btn" data-res-view="${i}">${ui.resOpen === i ? 'Hide' : 'View'}</button>
+          <a class="btn" href="${esc(r.file)}" target="_blank" rel="noopener">Open in new tab</a>
+          <a class="btn btn-primary" href="${esc(r.file)}" download>Download</a>
+        </div>
+      </div>
+      <p class="muted">${esc(r.about)}</p>
+      ${ui.resOpen === i ? `<iframe class="resource-frame" src="${esc(r.file)}" title="${esc(r.title)}"></iframe>` : ''}
+    </div>`).join('');
+    $$('[data-res-view]').forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.resView); ui.resOpen = ui.resOpen === i ? null : i; renderResources(); }));
+  }
+
   // ---------- boot ----------
   (async function boot() {
     try {
@@ -627,7 +738,7 @@
     $('#tab-bank').hidden = !remote; $('#btn-logout').hidden = !remote;
     applyTheme();
     const start = (location.hash || '#dashboard').slice(1);
-    showTab(['dashboard', 'clients', 'policies', 'money', 'overrides', 'bank', 'cheatsheet'].includes(start) ? start : 'dashboard');
+    showTab(['dashboard', 'clients', 'policies', 'money', 'overrides', 'bank', 'resources', 'cheatsheet'].includes(start) ? start : 'dashboard');
   })();
   $('#btn-logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/login'; });
 
@@ -761,8 +872,8 @@
       });
     });
   }
-  // CSV parser that copes with quoted fields and the usual bank column names.
-  function parseBankCsv(text) {
+  // CSV reader that copes with quoted fields; returns non-blank rows of fields.
+  function csvRows(text) {
     const lines = [];
     let row = [], field = '', q = false;
     for (let i = 0; i < text.length; i++) {
@@ -774,6 +885,11 @@
       else field += c;
     }
     if (field || row.length) { row.push(field); if (row.some(x => x.trim())) lines.push(row); }
+    return lines;
+  }
+  // Bank statement CSV: finds the usual bank column names.
+  function parseBankCsv(text) {
+    const lines = csvRows(text);
     if (!lines.length) return [];
     const hdr = lines[0].map(h => h.trim().toLowerCase());
     const find = re => hdr.findIndex(h => re.test(h));

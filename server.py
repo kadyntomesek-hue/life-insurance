@@ -19,7 +19,7 @@ import urllib.request
 from datetime import datetime, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -361,13 +361,13 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ApiError(400, 'Bad JSON')
 
-    def _send(self, status, body=b'', ctype='application/json', extra=None):
+    def _send(self, status, body=b'', ctype='application/json', extra=None, frame='DENY'):
         self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Frame-Options', frame)
         self.send_header('Referrer-Policy', 'same-origin')
         for k, v in (extra or []):
             self.send_header(k, v)
@@ -381,16 +381,16 @@ class Handler(BaseHTTPRequestHandler):
     def _redirect(self, to):
         self._send(302, b'', 'text/plain', [('Location', to)])
 
-    def _file(self, rel):
+    def _file(self, rel, within=ROOT, frame='DENY'):
         path = os.path.normpath(os.path.join(ROOT, rel))
-        if not path.startswith(ROOT) or not os.path.isfile(path):
+        if not path.startswith(within + os.sep) or not os.path.isfile(path):
             return self._send(404, b'Not found', 'text/plain')
         with open(path, 'rb') as f:
             data = f.read()
         ctype = mimetypes.guess_type(path)[0] or 'application/octet-stream'
         if ctype.startswith('text/') or ctype.endswith('javascript'):
             ctype += '; charset=utf-8'
-        self._send(200, data, ctype)
+        self._send(200, data, ctype, frame=frame)
 
     def _cookie(self, value, max_age):
         c = 'licrm=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d' % (value, max_age)
@@ -487,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
         # ---- everything below needs a login ----
         s = self._session()
         if not s:
-            if path.startswith('/api/') or path.startswith('/js/'):
+            if path.startswith('/api/') or path.startswith('/js/') or path.startswith('/resources/'):
                 raise ApiError(401, 'Please sign in')
             return self._redirect('/login')
         me = next(x for x in users() if x['id'] == s['uid'])
@@ -496,6 +496,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._file('index.html')
         if path.startswith('/js/') and method == 'GET':
             return self._file(path.lstrip('/'))
+        if path.startswith('/resources/') and method == 'GET':
+            # same-origin framing so the Resources tab can show PDFs inline
+            return self._file(unquote(path.lstrip('/')), os.path.join(ROOT, 'resources'), 'SAMEORIGIN')
         if path == '/api/me' and method == 'GET':
             return self._json({'server': True, 'username': me['username'], 'plaid': plaid_configured()})
         if path == '/api/auth/password' and method == 'POST':

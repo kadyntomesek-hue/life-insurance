@@ -53,7 +53,11 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
 - **Dashboard** – annual premium written this month / YTD, commission received YTD, commission still in the
   pipeline, follow-ups due, a 12-month premium chart, pipeline by status, recent activity.
 - **Clients** – contact info, DOB/age, height, weight, tobacco, health & medication notes, lead source, status,
-  follow-up date. **Quote** jumps to the cheat sheet with the client's build pre-filled.
+  follow-up date. **Quote** jumps to the cheat sheet with the client's build pre-filled. **Import leads** takes a
+  lead vendor's CSV: name, phone, email, DOB and state fill the client fields, everything else (coverage wanted,
+  beneficiary, military info, best time to call, TrustedForm link) goes into notes, and leads whose phone or email is
+  already in the CRM are skipped, so importing the same file twice is safe. Give the batch a list name (e.g. "Aged vet
+  leads FL") to find it later with the search box.
 - **Policies** – carrier, product type (Term Life / IUL / Whole Life), face, premium and mode, status, commission
   rate and advance %. Annual premium, first-year commission and the advance you should receive are calculated.
 - **Money** – ledger of commission statements, chargebacks, renewals and bonuses; received by month and by carrier;
@@ -64,6 +68,9 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
   the grace period (Settings, default 7 days) the policy is flagged **LATE** and the Dashboard tile turns red.
   "Log override" pre-fills the payment; bank deposits can be tagged as overrides on the Bank tab.
 - **Bank** – see above (portal only).
+- **Resources** – Shilla's setter scripts (Data Mortgage, Mortgage Protection, Final Expense & Life, Veteran Life). **View** shows
+  the PDF right on the page, **Download** saves a copy. To add another file, drop it in `resources/` and add a line to
+  `RESOURCES` in `js/app.js`.
 - **Quote Cheat Sheet** – click **Term Life**, **IUL** or **Whole Life** for that product's carrier cards, the full
   A–Z condition grid color-coded like the PDF guides, keyword search, a height/weight build checker across every
   carrier chart, the build charts, and product notes.
@@ -71,6 +78,7 @@ with no match get a carrier dropdown, and you can ignore anything that isn't com
 ## Files
 
 - `index.html`, `login.html`, `css/app.css`, `js/app.js` – the app.
+- `resources/` – PDFs listed on the Resources tab (served only after login).
 - `js/guides-data.js` – underwriting grids, build charts and notes extracted from the two PDFs.
 - `server.py` – the portal server (login, data files, bank matching, Plaid). `start.bat` / `start.sh` launch it.
 - `tools/parse_guides.py` – rebuilds `guides-data.js` from new guide PDFs (needs poppler's `pdftotext`/`pdftoppm`).
